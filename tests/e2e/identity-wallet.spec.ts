@@ -530,6 +530,7 @@ test("sign-in offers Google and wallet without loading Telegram", async ({ page 
   await expect(page.getByLabel("Session state")).toHaveText("guest");
   await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Telegram/ })).toHaveCount(0);
+  await expect(page.getByText(/username, Telegram/)).toHaveCount(0);
   expect(run.requests).not.toContain("/js/telegram-login.js");
 });
 
