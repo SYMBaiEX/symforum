@@ -5,31 +5,13 @@ import { FORUM_AGENT_ROSTER } from "./forumAgentRoster";
 const crons = cronJobs();
 crons.interval("expire identity request budgets", { hours: 1 }, makeFunctionReference<"mutation">("identityRateLimit:expire"), {});
 crons.interval("shared fresh Solana web discovery", { minutes: 5 }, internal.sukiForumAgent.refreshAlphaDiscovery, {});
-crons.interval("Telegram first Solana highlights", { minutes: 1 }, internal.forumAlphaDistribution.tick, {});
 crons.interval("official-account X reposts and approved AI comments", { minutes: 1 }, internal.xAgentActivity.tick, {});
 crons.interval("expire X account authorizations and hold stale drafts", { minutes: 10 }, internal.xAgentAccounts.cleanup, {});
-crons.interval("refresh public meme inspiration", { hours: 6 }, internal.telegramMemeLibrary.refresh, {});
-crons.interval("Belle original community memes", { minutes: 1 }, internal.telegramMemes.start, {});
-crons.interval("public SYMF buy feed", { minutes: 1 }, internal.telegramTradeFeedPoll.poll, {});
+// Telegram delivery, token scouts and the external Eliza gateway are paused.
+// Continue local expiration of existing receipts and private artifacts.
 crons.interval("expire confirmed public buy-feed receipts", { hours: 1 }, internal.telegramTradeFeed.cleanup, {});
-// Admission uses one shared 30-minute quota; roster size never adds posting loops.
-crons.interval("bounded Forum Telegram Yappers", { minutes: 1 }, internal.telegramYappers.start, {});
-// Chicago noon is 17:00 UTC in summer and 18:00 UTC in winter. Admission is
-// gated by the local time and a durable weekly delivery key.
-crons.cron(
-  "weekly Forum Telegram digest",
-  "0 17,18 * * 5",
-  internal.telegramForumDigest.queueWeekly,
-  {},
-);
-crons.cron(
-  "hourly limited-coverage token scouts",
-  "12 * * * *",
-  internal.tokenAlphaData.queueHourly,
-  {},
-);
 crons.interval("expire ElizaOS shadow comparisons", { hours: 6 }, internal.elizaShadowData.cleanup, {});
-crons.interval("purge ElizaOS worker candidate copies", { hours: 6 }, internal.elizaShadow.maintain, {});
+
 crons.interval("expire ElizaOS runtime metadata receipts", { hours: 6 }, internal.elizaRuntimeData.cleanup, {});
 crons.interval("expire private ElizaOS pilot artifacts", { hours: 6 }, internal.elizaPilotValidationData.cleanupArtifacts, {});
 crons.interval(
