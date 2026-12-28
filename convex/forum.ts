@@ -1569,6 +1569,29 @@ const getCalendarEventOperation = defineForumQuery({
 });
 export const getCalendarEvent = query(getCalendarEventOperation);
 
+// Thread and category pages only need the destinations. Keep the exact
+// ancestor and moderator visibility checks used by the full board index.
+export const navigation = query({
+  args: {},
+  handler: async (ctx) => {
+    const viewer = await maybeCurrentUser(ctx);
+    const rows = await ctx.db.query("forumCategories")
+      .withIndex("by_status_and_position", (q) => q.eq("status", "active"))
+      .take(CATEGORY_LIST_LIMIT);
+    const visible = await visibleCategoriesForUser(ctx, rows, viewer);
+    const categories = visible.filter(isBoardCategory).map((row) => {
+      const { _id, name, slug, status, kind, parentCategoryId, position, isPostable, readOnlyArchive } =
+        publicCategoryRecord(row);
+      return { _id, name, slug, status, kind, parentCategoryId, position, isPostable, readOnlyArchive };
+    });
+    const archive = visible.find((row) => row.slug === "archive" && categoryKind(row) === "section");
+    return {
+      categories,
+      sections: archive ? [{ section: { slug: archive.slug, status: archive.status, kind: "section" as const } }] : [],
+    };
+  },
+});
+
 const overviewOperation = defineForumQuery({
   args: {},
   handler: async (ctx) => {
@@ -1584,12 +1607,33 @@ const overviewOperation = defineForumQuery({
     );
     const boardCategories = visibleCategories.filter(isBoardCategory);
 
-    const lastThreadsById = await loadThreadsById(
-      ctx,
-      visibleCategories.flatMap((category) =>
-        category.lastThreadId === undefined ? [] : [category.lastThreadId],
-      ),
+    // The v2 backfill marker is the same cutover used by board listings.
+    // Before it exists, preserve the canonical query even on a partial backfill.
+    const backfilled = await ctx.db
+      .query("forumAgentMaintenanceState")
+      .withIndex("by_key", (q) => q.eq("key", FORUM_THREAD_DIGEST_BACKFILL_KEY))
+      .unique();
+    const lastIds = visibleCategories.flatMap((category) =>
+      category.lastThreadId === undefined ? [] : [category.lastThreadId],
     );
+    const recent = async (status: "active" | "locked"): Promise<ForumThreadListSource[]> => {
+      if (!backfilled) {
+        return ctx.db.query("forumThreads")
+          .withIndex("by_status_and_lastPostAt", q => q.eq("status", status))
+          .order("desc")
+          .take(SEARCH_RESULT_LIMIT);
+      }
+      const digests = await ctx.db.query("forumThreadEditorialDigests")
+        .withIndex("by_status_and_lastPostAt", q => q.eq("status", status))
+        .order("desc")
+        .take(SEARCH_RESULT_LIMIT);
+      return digests.map(forumThreadListSourceFromDigest);
+    };
+    const [lastThreadsById, activeThreads, lockedThreads] = await Promise.all([
+      backfilled ? loadThreadSummariesById(ctx, lastIds) : loadThreadsById(ctx, lastIds),
+      recent("active"),
+      recent("locked"),
+    ]);
     const categoryReadsById =
       viewer === null
         ? new Map<Id<"forumCategories">, ForumCategoryReadDoc>()
@@ -1599,18 +1643,6 @@ const overviewOperation = defineForumQuery({
             visibleCategories.map((category) => category._id),
           );
 
-    const [activeThreads, lockedThreads] = await Promise.all([
-      ctx.db
-        .query("forumThreads")
-        .withIndex("by_status_and_lastPostAt", (q) => q.eq("status", "active"))
-        .order("desc")
-        .take(SEARCH_RESULT_LIMIT),
-      ctx.db
-        .query("forumThreads")
-        .withIndex("by_status_and_lastPostAt", (q) => q.eq("status", "locked"))
-        .order("desc")
-        .take(SEARCH_RESULT_LIMIT),
-    ]);
     const newestThreadCandidates = [...activeThreads, ...lockedThreads];
     const visibleBoardCategoryIds = new Set(
       boardCategories.map((category) => category._id),
@@ -18299,17 +18331,16 @@ async function loadThreadSummariesById(
   threadIds: Array<Id<"forumThreads">>,
 ) {
   const result = new Map<Id<"forumThreads">, ForumThreadListSource>();
-  for (const threadId of new Set(threadIds)) {
+  const rows = await Promise.all([...new Set(threadIds)].map(async (threadId) => {
     const digest = await ctx.db
       .query("forumThreadEditorialDigests")
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .unique();
-    const thread =
-      digest === null
-        ? await ctx.db.get("forumThreads", threadId)
-        : forumThreadListSourceFromDigest(digest);
-    if (thread !== null) result.set(threadId, thread);
-  }
+    return digest === null
+      ? ctx.db.get("forumThreads", threadId)
+      : forumThreadListSourceFromDigest(digest);
+  }));
+  for (const row of rows) if (row !== null) result.set(row._id, row);
   return result;
 }
 

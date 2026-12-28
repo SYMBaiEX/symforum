@@ -44,14 +44,14 @@ export function useSearchParams() {
 }
 export function useQuery(ref: FunctionReference<"query">, args: unknown) {
   const name = getFunctionName(ref);
-  if (!["forum:getMyForumNavState", "forum:overview"].includes(name)) {
+  if (!["forum:getMyForumNavState", "forum:overview", "forum:navigation"].includes(name)) {
     state.forbidden.push(name);
     throw new Error(`Unexpected read ${name}`);
   }
   if (!state.reads.includes(name)) state.reads.push(name);
   if (JSON.stringify(args) !== "{}")
     throw new Error("Unexpected read arguments");
-  return name === "forum:overview"
+  return (name === "forum:overview" || name === "forum:navigation")
     ? { categories: [], sections: [] }
     : {
         authenticated: false,

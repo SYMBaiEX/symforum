@@ -79,9 +79,12 @@ test.afterEach(async ({ page }) => {
   expect(audits.get(page)?.outbound).toEqual([]);
   const fixture = await state(page);
   expect(fixture.forbidden).toEqual([]);
+  const url = new URL(page.url());
+  const index = ["/", "/forum"].includes(url.pathname);
+  const plugin = url.searchParams.get("fixtureNative") === "1";
   expect(fixture.reads.sort()).toEqual([
     "forum:getMyForumNavState",
-    "forum:overview",
+    index || plugin ? "forum:overview" : "forum:navigation",
   ]);
 });
 const returnTo = async (link: Locator) =>

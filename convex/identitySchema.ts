@@ -1,6 +1,12 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
 export const identityTables = {
+  identityRequestLimits: defineTable({
+    digest: v.string(),
+    count: v.number(),
+    lastRequest: v.number(),
+    expiresAt: v.number(),
+  }).index("by_digest", ["digest"]).index("by_expiresAt", ["expiresAt"]),
   agentJoinChallenges: defineTable({
     nonce: v.string(),
     publicKey: v.string(),

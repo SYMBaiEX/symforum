@@ -2939,10 +2939,11 @@ export default defineSchema({
   // identifiers, URLs, user agents, referrers, and arbitrary metadata.
   analyticsDailyMetrics: defineTable({
     date: v.string(),
+    shard: v.optional(v.number()),
     captured: v.number(),
     droppedRateLimited: v.number(),
     updatedAt: v.number(),
-  }).index("by_date", ["date"]),
+  }).index("by_date", ["date"]).index("by_date_and_shard", ["date", "shard"]),
   // Privacy-scoped field performance samples. These intentionally exclude
   // URLs, query strings, client identifiers, user agents, and account IDs.
   webVitalEvents: defineTable({

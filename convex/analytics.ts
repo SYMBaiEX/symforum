@@ -29,6 +29,7 @@ const ADMIN_EVENT_LIMIT = 2_500;
 const ANALYTICS_RETENTION_MS = 90 * 24 * 60 * 60 * 1_000;
 const ANALYTICS_CLEANUP_BATCH = 200;
 
+const METRIC_SHARDS = 16;
 const publicAnalyticsRateLimiter = new RateLimiter(components.rateLimiter, {
   anonymousAnalyticsEvents: {
     kind: "token bucket",
@@ -36,9 +37,9 @@ const publicAnalyticsRateLimiter = new RateLimiter(components.rateLimiter, {
     period: MINUTE,
     capacity: 30,
     // All actors share one global budget; caller-controlled account, visitor,
-    // and session IDs must not split it. Three shards preserve the same 30/min
+    // and session IDs must not split it. Ten shards preserve the same 30/min
     // ceiling while reducing contention on the limiter component.
-    shards: 3,
+    shards: 10,
   },
 });
 
@@ -189,7 +190,8 @@ export const summaryAdmin = query({
       .withIndex("by_date", (q) =>
         q.gte("date", dayKey(start)).lte("date", dayKey(now)),
       )
-      .take(days);
+      // Include both boundary dates, all shards and the legacy unsharded rows.
+      .take((days + 1) * (METRIC_SHARDS + 1));
     const captured = metrics.reduce((total, row) => total + row.captured, 0);
     const droppedRateLimited = metrics.reduce(
       (total, row) => total + row.droppedRateLimited,
@@ -314,13 +316,15 @@ async function incrementDailyMetric(
   field: "captured" | "droppedRateLimited",
 ) {
   const date = dayKey(timestamp);
+  const shard = Math.floor(Math.random() * METRIC_SHARDS);
   const existing = await ctx.db
     .query("analyticsDailyMetrics")
-    .withIndex("by_date", (q) => q.eq("date", date))
+    .withIndex("by_date_and_shard", (q) => q.eq("date", date).eq("shard", shard))
     .unique();
   if (existing === null) {
     await ctx.db.insert("analyticsDailyMetrics", {
       date,
+      shard,
       captured: field === "captured" ? 1 : 0,
       droppedRateLimited: field === "droppedRateLimited" ? 1 : 0,
       updatedAt: timestamp,

@@ -71,7 +71,7 @@ export function useQuery<Ref extends FunctionReference<"query">>(
       evidence.backendReads.push(`${name}:${key}`);
   }, [name, key]);
   if (name === "forum:getMyForumNavState") return nav;
-  if (name === "forum:overview") return overview;
+  if ((name === "forum:overview" || name === "forum:navigation")) return overview;
   if (name === "forum:feedAuthorizationFingerprint")
     return { fingerprint: "density-owner" };
   if (name === "forum:getMyForumExperience")
