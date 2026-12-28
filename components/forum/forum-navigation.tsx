@@ -4,6 +4,7 @@ import { forumCommunityLinks } from "@/lib/forum-community-links";
 
 import { Suspense, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import { makeFunctionReference } from "convex/server";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import {
   Bookmark,
@@ -145,6 +146,14 @@ function ForumNavigationState() {
   );
 }
 
+type BoardMenu = {
+  categories: ForumOverviewRecord["categories"];
+  sections: Array<Pick<ForumOverviewRecord["sections"][number], "section">>;
+};
+const navigationRef = makeFunctionReference<"query", Record<string, never>, BoardMenu>(
+  "forum:navigation",
+);
+
 function ConnectedForumNavigation({
   active,
   signInSearch,
@@ -153,7 +162,12 @@ function ConnectedForumNavigation({
   signInSearch: string;
 }) {
   const navState = useQuery(forumRefs.getMyForumNavState, {});
-  const overview = useQuery(forumRefs.overview, {});
+  // On the index share its already-open overview subscription. The embedded
+  // plugin also keeps its existing allowlisted operation.
+  const runtime = useForumRuntime();
+  const path = normalizedForumPathname(usePathname());
+  const full = runtime.host === "plugin" || path === "/forum";
+  const overview = useQuery(full ? forumRefs.overview : navigationRef, {});
   return (
     <ForumNavigationLayout
       active={active}
@@ -175,7 +189,7 @@ export function ForumNavigationLayout({
 }: {
   active: ForumHomeView | null;
   navState?: NavState;
-  overview?: ForumOverviewRecord;
+  overview?: BoardMenu;
   signInSearch?: string;
 }) {
   const pathname = usePathname();

@@ -187,3 +187,74 @@ export function identityCounterAdapter(
     };
   };
 }
+
+// Better Auth still resolves the network/path key and every endpoint rule.
+// Keep the entire decision in a short native transaction. The generic adapter
+// above remains available to other guarded updates and existing clients.
+type Decision = { allowed: boolean; retryAfter: number | null };
+type Budget = { key: string; max: number; window: number };
+const consumeRef = makeFunctionReference<"mutation", Budget, Decision>(
+  "identityRateLimit:consume",
+);
+
+export function identityStorage(ctx: GenericCtx<DataModel>) {
+  return {
+    async consume(key: string, rule: Omit<Budget, "key">): Promise<Decision> {
+      if (!("runMutation" in ctx)) throw new Error("Identity admission requires a mutation.");
+      // Retry only explicitly aborted transactions. Never replay a timeout or
+      // unknown failure since the original request may already have committed.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await ctx.runMutation(consumeRef, { key, window: rule.window, max: rule.max });
+        } catch (error) {
+          if (!(error instanceof Error) ||
+              !/OptimisticConcurrencyControlFailure|changed while this mutation was being run and on every subsequent retry/.test(error.message)) throw error;
+          if (attempt >= 2) {
+            console.warn("Identity budget remained busy after bounded retries");
+            return { allowed: false, retryAfter: 1 };
+          }
+          await new Promise(resolve => setTimeout(resolve, 20 + Math.floor(Math.random() * 70)));
+        }
+      }
+    },
+  };
+}
+
+export const consume = internalMutation({
+  args: { key: v.string(), window: v.number(), max: v.number() },
+  returns: v.object({ allowed: v.boolean(), retryAfter: v.union(v.null(), v.number()) }),
+  handler: async (ctx, { key, window, max }): Promise<Decision> => {
+    if (!key || !Number.isSafeInteger(window) || window <= 0 ||
+        !Number.isSafeInteger(max) || max <= 0) throw new Error("Invalid identity rule.");
+    const now = Date.now();
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+    const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+    const row = await ctx.db.query("identityRequestLimits")
+      .withIndex("by_digest", q => q.eq("digest", digest)).unique();
+    // Keep outstanding quotas during cutover. Only a missing local key needs
+    // the legacy adapter lookup, never a hot counter or a normal reset.
+    const previous = row ?? await ctx.runQuery(components.betterAuth.adapter.findOne, {
+      model: "rateLimit", where: [{ field: "key", value: key }],
+    });
+    const active = previous && previous.lastRequest + window * 1000 > now;
+    if (active && previous.count >= max) {
+      return { allowed: false, retryAfter: Math.ceil((previous.lastRequest + window * 1000 - now) / 1000) };
+    }
+    const next = { count: active ? previous.count + 1 : 1, lastRequest: now, expiresAt: now + window * 1000 };
+    if (row) await ctx.db.patch("identityRequestLimits", row._id, next);
+    else await ctx.db.insert("identityRequestLimits", { digest, ...next });
+    return { allowed: true, retryAfter: null };
+  },
+});
+
+export const expire = internalMutation({
+  args: {},
+  handler: async ctx => {
+    const now = Date.now();
+    const expired = await ctx.db.query("identityRequestLimits")
+      .withIndex("by_expiresAt", q => q.lte("expiresAt", now)).take(256);
+    for (const row of expired) await ctx.db.delete("identityRequestLimits", row._id);
+    if (expired.length === 256) await ctx.scheduler.runAfter(0, expireRef, {});
+  },
+});
+const expireRef = makeFunctionReference<"mutation">("identityRateLimit:expire");

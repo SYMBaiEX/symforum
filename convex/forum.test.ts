@@ -4894,6 +4894,7 @@ describe("forum privacy regressions", () => {
       pageSize: 10,
     };
 
+    const overviewBefore = await t.query(api.forum.overview, {});
     const legacyResult = await t.query(api.forum.listRecentThreads, args);
     expect(legacyResult.threads).toHaveLength(1);
 
@@ -4903,6 +4904,7 @@ describe("forum privacy regressions", () => {
 
     const digestResult = await t.query(api.forum.listRecentThreads, args);
     expect(digestResult).toEqual(legacyResult);
+    expect(await t.query(api.forum.overview, {})).toEqual(overviewBefore);
   });
 
   test("board prefix filters apply across the whole board instead of the loaded page", async () => {
@@ -10234,4 +10236,20 @@ describe("member-first forum reply queue", () => {
         ?.status,
     ).toBe("queued");
   });
+});
+
+test("menu returns the same visible boards as overview without hydrating threads or analytics", async () => {
+  const t = setup();
+  const seed = await seedForum(t);
+  for (const client of [t, t.withIdentity({subject:seed.trustedUserId})]) {
+    const menu = await client.query(api.forum.navigation, {});
+    const overview = await client.query(api.forum.overview, {});
+    expect(menu.categories).toEqual(overview.categories.map(({_id, name, slug, status, kind, parentCategoryId, position, isPostable, readOnlyArchive}) =>
+      ({_id, name, slug, status, kind, parentCategoryId, position, isPostable, readOnlyArchive})
+    ));
+    expect(menu.sections.map((row) => row.section.slug)).toEqual(overview.sections.flatMap(({section}) =>
+      section?.slug === "archive" ? [section.slug] : []
+    ));
+    expect(JSON.stringify(menu).length).toBeLessThan(JSON.stringify(overview).length);
+  }
 });

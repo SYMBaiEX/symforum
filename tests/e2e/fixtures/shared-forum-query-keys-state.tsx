@@ -105,7 +105,7 @@ export function useQuery(ref: FunctionReference<"query">, args: unknown) {
       mutedUntil: Date.UTC(2026, 9, 31, 20, 0, 30, 321),
     };
   }
-  if (name === "forum:overview") return { categories: [] };
+  if ((name === "forum:overview" || name === "forum:navigation")) return { categories: [] };
   if (name === "forum:listRecentThreads") {
     const input = args as {
       mode: "new" | "today";

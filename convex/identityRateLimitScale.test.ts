@@ -449,3 +449,47 @@ test("the internal boundary rejects missing keys, arbitrary models and nonfinite
     return null;
   });
 });
+
+test("admission inherits active legacy limits, denies without sliding and resets at the boundary", async () => {
+  const t = setup();
+  const key = "private-legacy-key";
+  const rule = { window: 60, max: 3 };
+  await t.action(async (ctx) => {
+    const auth = await createIdentityAuth(ctx).$context;
+    await auth.adapter.create({ model: "rateLimit", data: { key, lastRequest: NOW, count: 2 } });
+    const storage = auth.options.rateLimit?.customStorage;
+    if (!storage) throw new Error("missing admission handler");
+    expect(await storage.consume(key, rule)).toEqual({allowed:true,retryAfter:null});
+    vi.setSystemTime(NOW + 13_000);
+    expect(await storage.consume(key, rule)).toEqual({allowed:false,retryAfter:47});
+    expect((await storage.consume("another", rule)).allowed).toBe(true);
+    vi.setSystemTime(NOW + 60_000);
+    expect((await storage.consume(key, rule)).allowed).toBe(true);
+    return null;
+  });
+  const rows = await t.run(ctx => ctx.db.query("identityRequestLimits").collect());
+  expect(rows).toHaveLength(2);
+  expect(JSON.stringify(rows)).not.toContain(key);
+  expect(rows.every(r => r.count === 1)).toBe(true);
+  vi.setSystemTime(NOW + 73_000);
+  await t.mutation(makeFunctionReference<"mutation">("identityRateLimit:expire"), {});
+  expect(await t.run(ctx => ctx.db.query("identityRequestLimits").collect())).toHaveLength(1);
+});
+
+test("a burst on a new key cannot exceed its budget or share another key's quota", async () => {
+  const t = setup();
+  const ref = makeFunctionReference<"mutation", {key:string;window:number;max:number}, {allowed:boolean}>("identityRateLimit:consume");
+  const calls = await Promise.all(Array.from({length:40},(_,i)=>t.mutation(ref,{key:i%2?"one":"two",window:3600,max:5})));
+  for(const index of [0,1]) expect(calls.filter((r,i)=>r.allowed && i%2===index)).toHaveLength(5);
+});
+
+test("unconfirmed storage failures are not retried or allowed", async () => {
+  const t = setup();
+  await t.action(async ctx=>{
+    const auth = await createIdentityAuth(ctx).$context;
+    const call = vi.spyOn(ctx,"runMutation").mockRejectedValue(new Error("connection lost"));
+    await expect(auth.options.rateLimit!.customStorage!.consume("x",{window:60,max:5})).rejects.toThrow("connection lost");
+    expect(call).toHaveBeenCalledTimes(1);
+    return null;
+  });
+});

@@ -43,6 +43,13 @@ describe("analytics retention", () => {
         droppedRateLimited: 2,
         updatedAt: 1,
       });
+      await ctx.db.insert("analyticsDailyMetrics", {
+        date: "2026-08-31",
+        shard: 4,
+        captured: 4,
+        droppedRateLimited: 1,
+        updatedAt: 2,
+      });
     });
 
     await expect(
@@ -51,7 +58,7 @@ describe("analytics retention", () => {
         now: Date.parse("2026-08-31T12:00:00.000Z"),
       }),
     ).resolves.toMatchObject({
-      capture: { captured: 8, droppedRateLimited: 2, captureRatio: 0.8 },
+      capture: { captured: 12, droppedRateLimited: 3, captureRatio: 0.8 },
     });
   });
 
@@ -115,9 +122,9 @@ describe("analytics retention", () => {
       expect(await ctx.db.query("analyticsEvents").collect()).toHaveLength(
         captured,
       );
-      expect(
-        await ctx.db.query("analyticsDailyMetrics").collect(),
-      ).toMatchObject([{ captured, droppedRateLimited: dropped }]);
+      const counters = await ctx.db.query("analyticsDailyMetrics").collect();
+      expect(counters.reduce((n, r) => n + r.captured, 0)).toBe(captured);
+      expect(counters.reduce((n, r) => n + r.droppedRateLimited, 0)).toBe(dropped);
     });
   });
 });

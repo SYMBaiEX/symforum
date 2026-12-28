@@ -26,7 +26,10 @@ export function tradeFeedEnabled() {
 
 export const begin = internalMutation({
   args: {},
-  returns: v.union(v.number(), v.null()),
+  returns: v.union(v.object({
+    since: v.number(),
+    pools: v.optional(v.array(v.string())),
+  }), v.null()),
   handler: async (ctx) => {
     const current = await ctx.db
       .query("telegramTradeState")
@@ -39,10 +42,7 @@ export const begin = internalMutation({
       !(await limiter.limit(ctx, "symfPoll", { key: TELEGRAM_COMMUNITY_ID })).ok
     )
       return null;
-    let state = await ctx.db
-      .query("telegramTradeState")
-      .withIndex("by_key", (q) => q.eq("key", "symf"))
-      .unique();
+    let state = current;
     if (!state) {
       const id = await ctx.db.insert("telegramTradeState", {
       installationBinding,
@@ -52,7 +52,12 @@ export const begin = internalMutation({
       });
       state = (await ctx.db.get("telegramTradeState", id))!;
     }
-    return state.startedAt;
+    const cached = state.discovery;
+    return {
+      since: state.startedAt,
+      pools: cached && Date.now() - cached.checkedAt < 3 * MINUTE
+        ? cached.pools : undefined,
+    };
   },
 });
 export const record = internalMutation({
@@ -101,7 +106,7 @@ export const record = internalMutation({
     };
     if (prior) await ctx.db.patch("telegramTradePools", prior._id, { ...pool, installationBinding });
     else await ctx.db.insert("telegramTradePools", { ...pool, installationBinding });
-    if (gap)
+    if (gap && (!state.coverageWarning || state.reason !== "provider_history_gap"))
       await ctx.db.patch("telegramTradeState", state._id, {
         coverageWarning: true,
         reason: "provider_history_gap",
@@ -133,6 +138,7 @@ export const health = internalMutation({
   args: {
     reason: v.optional(v.string()),
     truncated: v.optional(v.boolean()),
+    discoveredPools: v.optional(v.array(v.string())),
     retryAfterAt: v.optional(v.number()),
   },
   returns: v.null(),
@@ -141,8 +147,16 @@ export const health = internalMutation({
       .query("telegramTradeState")
       .withIndex("by_key", (q) => q.eq("key", "symf"))
       .unique();
-    if (state)
+    if (state && installationMatches(state))
       await ctx.db.patch("telegramTradeState", state._id, {
+        // Only reuse a complete, successful discovery. Never extend the TTL
+        // during a hit. A sticky historical trade gap is independent of current
+        // pool discovery. Keep the warning and still read every pool each tick.
+        discovery: args.reason || args.truncated
+          ? undefined
+          : args.discoveredPools?.length && args.discoveredPools.length <= 6
+            ? { pools: args.discoveredPools, checkedAt: Date.now() }
+            : state.discovery,
         lastPollAt: Date.now(),
         retryAfterAt: args.retryAfterAt,
         ...(args.truncated

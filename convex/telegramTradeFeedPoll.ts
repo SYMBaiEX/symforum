@@ -39,13 +39,14 @@ export const poll = internalAction({
   args: {},
   returns: v.null(),
   handler: async (ctx): Promise<null> => {
-    const since: number | null = await ctx.runMutation(
+    const state: { since: number; pools?: string[] } | null = await ctx.runMutation(
       internal.telegramTradeFeed.begin,
       {},
     );
-    if (since === null) return null;
+    if (state === null) return null;
+    const { since, pools } = state;
     try {
-      const discovery = symfPools(
+      const discovery = pools ? { pools, truncated: false } : symfPools(
         await read(ctx, `/tokens/${SYMF_MINT}/pools`),
       );
       if (!discovery.pools.length) throw Error("no_matching_pools");
@@ -65,6 +66,7 @@ export const poll = internalAction({
         });
       }
       await ctx.runMutation(internal.telegramTradeFeed.health, {
+        ...(!pools ? { discoveredPools: discovery.pools.slice(0, 6) } : {}),
         truncated: discovery.truncated || discovery.pools.length > 6,
       });
     } catch (error) {

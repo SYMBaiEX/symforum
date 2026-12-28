@@ -90,14 +90,10 @@ test("existing count/reset deadline remains authoritative; denied requests do no
   expect(before).toMatchObject({ count: 30, lastRequest: NOW });
   vi.setSystemTime(NOW + 60_000);
   expect((await session(t)).status).toBe(200);
-  expect(
-    await t.run((ctx) =>
-      ctx.runQuery(components.betterAuth.adapter.findOne, {
-        model: "rateLimit",
-        where: [{ field: "key", value: "192.0.2.8|/get-session" }],
-      }),
-    ),
-  ).toMatchObject({ count: 1, lastRequest: NOW + 60_000 });
+  // The first admitted request after cutover owns the new local counter.
+  const reset = await t.run(ctx => ctx.db.query("identityRequestLimits").unique());
+  expect(reset).toMatchObject({ count: 1, lastRequest: NOW + 60_000 });
+  expect(reset?.digest).toMatch(/^[a-f0-9]{64}$/);
   expect(fetch).not.toHaveBeenCalled();
 });
 

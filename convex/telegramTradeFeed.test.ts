@@ -232,3 +232,26 @@ test("honors provider 429 backoff before making another data request", async () 
   await t.action(internal.telegramTradeFeedPoll.poll, {});
   expect(requests).toHaveBeenCalledTimes(2);
 });
+
+test("discovery is reused for three minutes while trades are still read on every admitted tick", async () => {
+  const t = setup();
+  transport();
+  await t.mutation(internal.telegramTradeFeed.begin, {});
+  await t.run(async ctx => {
+    const row = await ctx.db.query("telegramTradeState").unique();
+    await ctx.db.patch("telegramTradeState", row!._id, { coverageWarning: true, reason: "provider_history_gap" });
+  });
+  for (let tick = 0; tick < 4; tick++) {
+    vi.advanceTimersByTime(60_001);
+    await t.action(internal.telegramTradeFeedPoll.poll, {});
+  }
+  const warning = await t.run(ctx => ctx.db.query("telegramTradeState").unique());
+  expect(warning?.coverageWarning).toBe(true);
+  vi.advanceTimersByTime(60_001);
+  const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+  expect(urls.filter(url => url.includes("/tokens/"))).toHaveLength(2);
+  expect(urls.filter(url => url.includes("/pools/"))).toHaveLength(4);
+  await t.mutation(internal.telegramTradeFeed.health, {reason:"provider_http_503"});
+  await t.action(internal.telegramTradeFeedPoll.poll, {});
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/tokens/"))).toHaveLength(3);
+});
