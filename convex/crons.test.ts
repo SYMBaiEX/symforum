@@ -66,3 +66,14 @@ describe("evidence retention cron", () => {
     );
   });
 });
+
+test("paused Telegram and Eliza work is unscheduled while local retention remains", () => {
+  const source = readFileSync(new URL("./crons.ts", import.meta.url), "utf8");
+  for (const job of ["telegramMemeLibrary.refresh", "telegramMemes.start", "telegramTradeFeedPoll.poll",
+    "telegramYappers.start", "telegramForumDigest.queueWeekly", "forumAlphaDistribution.tick",
+    "elizaShadow.maintain", "tokenAlphaData.queueHourly"]) {
+    expect(source).not.toContain("internal." + job);
+  }
+  expect(source).toContain("internal.elizaShadowData.cleanup");
+  expect(source).toContain("internal.telegramTradeFeed.cleanup");
+});

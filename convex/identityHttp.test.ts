@@ -555,6 +555,20 @@ test("cross-origin requests and forged Telegram proofs never create an identity"
   );
   expect(forged.status).toBe(401);
 });
+test("disabled Telegram rejects new challenges and previously issued proofs", async () => {
+  const t = setup();
+  vi.stubEnv("TELEGRAM_LOGIN_CLIENT_ID", "123456789");
+  const body = { provider: "telegram", purpose: "login" };
+  const challenge = await request(t, "/identity/challenge", body);
+  expect(challenge.status).toBe(200);
+  const { nonce } = await challenge.json();
+  vi.stubEnv("TELEGRAM_LOGIN_CLIENT_ID", "");
+  expect((await request(t, "/identity/challenge", body)).status).toBe(503);
+  const proof = await request(t, "/sign-in/telegram",
+    { nonce, idToken: "stale-test-token" }, cookies(challenge));
+  expect(proof.status).toBe(401);
+});
+
 test("last sign-in credential cannot be unlinked, and a disabled cutover is closed", async () => {
   const t = setup(),
     { cookie } = await signedIn(t);

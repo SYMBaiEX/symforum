@@ -524,16 +524,13 @@ test("failed preparation allows explicit retry without signing", async ({
   expect(count(run.requests, "/sign-in/solana")).toBe(0);
 });
 
-test("Telegram SDK loads only after Telegram is chosen", async ({ page }) => {
+test("sign-in offers Google and wallet without loading Telegram", async ({ page }) => {
   const run = await harness(page);
   await page.goto("http://127.0.0.1:43192/");
   await expect(page.getByLabel("Session state")).toHaveText("guest");
+  await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Telegram/ })).toHaveCount(0);
   expect(run.requests).not.toContain("/js/telegram-login.js");
-  await page.getByRole("button", { name: "Telegram", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Continue with Telegram" }),
-  ).toBeEnabled();
-  expect(count(run.requests, "/js/telegram-login.js")).toBe(1);
 });
 
 test("server verification failures are not mislabeled as wallet failures", async ({
