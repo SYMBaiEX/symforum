@@ -225,7 +225,7 @@ function IdentitySignInForm() {
         </Button>
       </form>
       <p className="text-sm text-muted-foreground">
-        You can link Google, email, username, Telegram and wallets in Account
+        You can link Google, email, username and wallets in Account
         connections after signing in.
       </p>
     </section>

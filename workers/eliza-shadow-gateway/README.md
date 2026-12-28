@@ -1,5 +1,10 @@
 # Eliza shadow gateway
 
+The gateway is paused. Keep the workers.dev and preview routes disabled during
+normal deploys. Regenerate any local Wrangler config from the checked-in template
+before deploying. To resume, explicitly restore the route, verify access and
+then re-enable the required Convex callers.
+
 An isolated Cloudflare Workers gateway for the sibling `../eliza-shadow` Node 24
 container. This package has its own manifest and Bun lockfile; it does not change
 the app's dependencies or grant access to Convex publishing operations.
